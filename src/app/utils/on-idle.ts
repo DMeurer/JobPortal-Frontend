@@ -24,3 +24,24 @@ export function onIdle(work: () => void, timeoutMs = 2000): void {
     setTimeout(work, 200);
   }
 }
+
+/**
+ * Run a batch of speculative tasks one at a time, spaced apart, each waiting for
+ * an idle moment.
+ *
+ * Firing several prefetches at once looked harmless but was not: their responses
+ * all came back during chart construction, and parsing them on the main thread
+ * pushed navigation blocking from ~260ms to ~650ms. requestIdleCallback only
+ * defers the *request*, not the arrival of the response, so the batch has to be
+ * spread out in time as well.
+ */
+export function onIdleSequence(tasks: Array<() => void>, spacingMs = 350): void {
+  if (typeof window === 'undefined' || tasks.length === 0) {
+    return;
+  }
+
+  tasks.forEach((task, i) => {
+    setTimeout(() => onIdle(task), i * spacingMs);
+  });
+}
+

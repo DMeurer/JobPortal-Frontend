@@ -7,7 +7,7 @@ import { ThemeService } from '../../services/theme.service';
 import { DateRangeService } from '../../services/date-range.service';
 import { DateRangePickerComponent } from '../shared/date-range-picker/date-range-picker.component';
 import { chartScale, compareIsoDate, formatShortDate, perfAnimations, perfXAxisLabels } from '../../utils/chart-perf';
-import { onIdle } from '../../utils/on-idle';
+import { onIdle, onIdleSequence } from '../../utils/on-idle';
 
 export type ChartOptions = {
   series: ApexAxisChartSeries;
@@ -66,6 +66,13 @@ export class TimeCurveComponent implements OnInit {
   selectedCompany: string = '';
 
   chartOptions: Partial<ChartOptions> | null = null;
+
+  /**
+   * Identifies the axis + theme the current chartOptions were built for. While
+   * this is unchanged, only `series` is swapped, which keeps ng-apexcharts on
+   * its in-place update path instead of a full rebuild.
+   */
+  private chartShapeKey: string | null = null;
 
   // Job list properties
   jobs: JobSearchResult[] = [];
@@ -202,6 +209,15 @@ export class TimeCurveComponent implements OnInit {
   /**
    * Rebuild the chart options from `sortedDates`. Pure with respect to filter
    * state and the network.
+   *
+   * Only `series` is rebuilt when nothing else has actually changed. This is
+   * load-bearing: ng-apexcharts takes a cheap updateSeries() path when series is
+   * the ONLY input whose reference changed, and otherwise destroys and recreates
+   * the whole chart. Profiling a company switch showed that teardown costing
+   * ~170ms of getBBox (forced synchronous layout) plus ~250ms of DOM add/remove.
+   *
+   * All companies are scraped on the same dates, so switching company normally
+   * leaves the categories identical and only the bar values differ.
    */
   private buildChart(): void {
     const existingJobsData = this.sortedDates.map(stat => {
@@ -215,26 +231,38 @@ export class TimeCurveComponent implements OnInit {
     // Memoised formatter; toLocaleDateString rebuilds an Intl.DateTimeFormat per call.
     const categories = this.sortedDates.map(stat => formatShortDate(stat.date));
 
+    const series = [
+      { name: 'Removed Jobs', data: removedJobsData },
+      { name: 'Existing Jobs', data: existingJobsData },
+      { name: 'New Jobs', data: newJobsData }
+    ];
+
+    const themeMode = this.themeService.isDark() ? 'dark' : 'light';
+    const categoryKey = `${themeMode}|${categories.length}|${categories[0]}|${categories[categories.length - 1]}`;
+
+    if (this.chartOptions && this.chartShapeKey === categoryKey) {
+      // Same axis and same theme: swap the data only, keeping every other option
+      // object referentially identical so ng-apexcharts updates in place.
+      this.chartOptions = { ...this.chartOptions, series };
+      return;
+    }
+
+    this.chartShapeKey = categoryKey;
+    this.chartOptions = this.buildChartShape(series, categories);
+  }
+
+  /** Full option set. Only rebuilt when the axis or the theme actually changes. */
+  private buildChartShape(
+    series: ApexAxisChartSeries,
+    categories: string[]
+  ): Partial<ChartOptions> {
     const self = this;
     const theme = this.getChartThemeOptions();
     const points = chartScale(3, this.sortedDates.length);
     const xLabels = perfXAxisLabels(points);
 
-    this.chartOptions = {
-      series: [
-        {
-          name: 'Removed Jobs',
-          data: removedJobsData
-        },
-        {
-          name: 'Existing Jobs',
-          data: existingJobsData
-        },
-        {
-          name: 'New Jobs',
-          data: newJobsData
-        }
-      ],
+    return {
+      series,
       chart: {
         type: 'bar',
         height: 450,
@@ -316,7 +344,12 @@ export class TimeCurveComponent implements OnInit {
         }
       },
       title: {
-        text: `Job Statistics - ${this.selectedCompany}`,
+        // Deliberately does NOT include the company name. The selected company
+        // is already shown in the dropdown directly above and in the section
+        // heading; putting it here would make `title` change on every company
+        // switch, which costs ng-apexcharts' cheap updateSeries() path and
+        // forces a full chart teardown instead.
+        text: 'Job Statistics',
         align: 'left',
         style: {
           fontSize: '20px',
@@ -413,14 +446,18 @@ export class TimeCurveComponent implements OnInit {
    * covers the immediate neighbours only.
    */
   private prefetchLikelyNext(): void {
-    // The next page, if there is one.
+    const tasks: Array<() => void> = [];
+
+    // The next page, if there is one. Most likely next action, so first.
     if (this.currentPage + 1 < this.totalPages) {
-      this.apiService.prefetchJobs(this.jobParams(this.currentPage + 1));
+      const params = this.jobParams(this.currentPage + 1);
+      tasks.push(() => this.apiService.prefetchJobs(params));
     }
 
     // The previous page, cheap and likely if the user is paging backwards.
     if (this.currentPage > 0) {
-      this.apiService.prefetchJobs(this.jobParams(this.currentPage - 1));
+      const params = this.jobParams(this.currentPage - 1);
+      tasks.push(() => this.apiService.prefetchJobs(params));
     }
 
     // The first page of the other companies in the dropdown. Only meaningful
@@ -433,13 +470,17 @@ export class TimeCurveComponent implements OnInit {
         .slice(0, TimeCurveComponent.MAX_PREFETCHED_COMPANIES);
 
       for (const name of others) {
-        this.apiService.prefetchJobs({
+        tasks.push(() => this.apiService.prefetchJobs({
           company_name: name,
           skip: 0,
           limit: this.pageSize
-        });
+        }));
       }
     }
+
+    // Spaced out, not fired together: their responses would otherwise all arrive
+    // during chart construction and be parsed on the main thread.
+    onIdleSequence(tasks);
   }
 
   loadJobs(): void {
@@ -522,6 +563,10 @@ export class TimeCurveComponent implements OnInit {
   }
 
   refresh(): void {
+    // An explicit refresh must go to the network, otherwise the cache would make
+    // the button do nothing.
+    this.apiService.clearStatisticsCache();
+    this.apiService.clearJobCache();
     this.loadStatistics();
   }
 

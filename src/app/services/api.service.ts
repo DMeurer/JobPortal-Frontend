@@ -96,6 +96,19 @@ export class ApiService {
   }
 
   /**
+   * Cached statistics responses, keyed by reporting window.
+   *
+   * The Dashboard and the Time Curve request the same window from the same
+   * endpoint, so navigating between them refetched an identical payload
+   * (~20 KB). Statistics only change when the scrapers run and the materialized
+   * view is refreshed - once a day - so a short cache is safe and makes the
+   * second page render without waiting on the network.
+   */
+  private statsCache = new Map<string, { at: number; result: JobStatistics }>();
+  private statsInFlight = new Map<string, Observable<JobStatistics>>();
+  private readonly STATS_CACHE_TTL_MS = 2 * 60 * 1000;
+
+  /**
    * Job statistics, optionally limited to a reporting window.
    *
    * Passing a window is strongly preferred: the backend bounds its scan to the
@@ -104,6 +117,18 @@ export class ApiService {
    * are still diffed against the scrape date before the window.
    */
   getJobStatistics(dateFrom?: string, dateTo?: string): Observable<JobStatistics> {
+    const key = `${dateFrom ?? ''}|${dateTo ?? ''}`;
+
+    const cached = this.statsCache.get(key);
+    if (cached && Date.now() - cached.at < this.STATS_CACHE_TTL_MS) {
+      return of(cached.result);
+    }
+
+    const pending = this.statsInFlight.get(key);
+    if (pending) {
+      return pending;
+    }
+
     let params = new HttpParams().set('statistics', 'true');
     if (dateFrom) {
       params = params.set('date_from', dateFrom);
@@ -111,8 +136,30 @@ export class ApiService {
     if (dateTo) {
       params = params.set('date_to', dateTo);
     }
+
     const url = `${this.getApiUrl()}/api/jobs`;
-    return this.http.get<JobStatistics>(url, { headers: this.getHeaders(), params });
+    const request$ = this.http.get<JobStatistics>(url, {
+      headers: this.getHeaders(), params
+    }).pipe(
+      tap(result => {
+        this.statsInFlight.delete(key);
+        this.statsCache.set(key, { at: Date.now(), result });
+      }),
+      catchError(err => {
+        this.statsInFlight.delete(key);
+        return throwError(() => err);
+      }),
+      shareReplay({ bufferSize: 1, refCount: false })
+    );
+
+    this.statsInFlight.set(key, request$);
+    return request$;
+  }
+
+  /** Drop cached statistics, e.g. after a manual refresh. */
+  clearStatisticsCache(): void {
+    this.statsCache.clear();
+    this.statsInFlight.clear();
   }
 
   getFilterOptions(): Observable<FilterOptions> {

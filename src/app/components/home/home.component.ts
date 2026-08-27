@@ -425,6 +425,9 @@ export class HomeComponent implements OnInit {
   }
 
   refresh(): void {
+    // An explicit refresh must go to the network, otherwise the cache would make
+    // the button do nothing.
+    this.apiService.clearStatisticsCache();
     this.loadStatistics();
   }
 
