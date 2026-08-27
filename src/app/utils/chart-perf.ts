@@ -53,9 +53,18 @@ export function perfAnimations(scale: ChartScale): ApexChart['animations'] {
   }
 
   return {
-    enabled: true,
-    speed: 400,
-    animateGradually: { enabled: false, delay: 0 },
+    // Entry animation is off deliberately.
+    //
+    // Charts are built during page startup, alongside the Angular bootstrap and
+    // a ~186 KB ApexCharts parse - measured at ~370ms of main-thread long tasks
+    // on a fast machine. An entry animation cannot get its frames during that,
+    // so it stalls and then jumps to the finished state, which reads as the
+    // chart "freezing and then popping in". Drawing immediately is both faster
+    // and steadier.
+    //
+    // dynamicAnimation still applies to later series updates, which happen when
+    // the main thread is idle and do animate smoothly.
+    enabled: false,
     dynamicAnimation: { enabled: true, speed: 250 }
   };
 }

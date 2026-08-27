@@ -5,7 +5,12 @@
   <title>JobPortal</title>
   <base href="/">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="icon" type="image/x-icon" href="favicon.ico">
+  <!--
+    favicon.ico in public/ is 264 KB, which the browser fetches during startup in
+    competition with the app bundle. The PNG is the same artwork at 19 KB and is
+    supported everywhere. Worth re-encoding the .ico properly at some point.
+  -->
+  <link rel="icon" type="image/png" href="iconJobPortal.png">
   <script>
     // Apply theme immediately to prevent flash of wrong theme
     (function() {

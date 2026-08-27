@@ -74,6 +74,13 @@ export class HomeComponent implements OnInit {
   private cachedCompaniesSeries: ApexAxisChartSeries = [];
 
   constructor() {
+    // Start downloading and parsing the ApexCharts chunk (~186 KB) now, so it
+    // overlaps the statistics request instead of following it. ng-apexcharts
+    // imports it lazily at chart-creation time, which only happens once data has
+    // arrived - putting a ~170ms fetch-and-parse squarely on the critical path
+    // at the moment the charts should have been drawing.
+    void import('apexcharts');
+
     // React to theme changes
     effect(() => {
       const isDark = this.themeService.isDark();
