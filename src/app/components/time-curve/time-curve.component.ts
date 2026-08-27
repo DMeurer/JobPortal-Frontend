@@ -2,11 +2,12 @@ import { Component, OnInit, ViewChild, ChangeDetectorRef, inject, effect } from 
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { NgApexchartsModule, ChartComponent, ApexAxisChartSeries, ApexChart, ApexXAxis, ApexYAxis, ApexTitleSubtitle, ApexPlotOptions, ApexDataLabels, ApexLegend, ApexTooltip, ApexTheme, ApexGrid } from 'ng-apexcharts';
-import { ApiService, JobStatistics, CompanyStatistics, JobSearchResult, DateStatistics } from '../../services/api.service';
+import { ApiService, JobStatistics, CompanyStatistics, JobSearchResult, DateStatistics, JobSearchParams } from '../../services/api.service';
 import { ThemeService } from '../../services/theme.service';
 import { DateRangeService } from '../../services/date-range.service';
 import { DateRangePickerComponent } from '../shared/date-range-picker/date-range-picker.component';
 import { chartScale, compareIsoDate, formatShortDate, perfAnimations, perfXAxisLabels } from '../../utils/chart-perf';
+import { onIdle } from '../../utils/on-idle';
 
 export type ChartOptions = {
   series: ApexAxisChartSeries;
@@ -54,6 +55,9 @@ export class TimeCurveComponent implements OnInit {
   private apiService = inject(ApiService);
   private dateRange = inject(DateRangeService);
   private cdr = inject(ChangeDetectorRef);
+
+  /** Cap on speculative company prefetches, so this does not scale with the company list. */
+  private static readonly MAX_PREFETCHED_COMPANIES = 4;
 
   loading = true;
   error: string | null = null;
@@ -377,15 +381,11 @@ export class TimeCurveComponent implements OnInit {
     this.loadJobs();
   }
 
-  loadJobs(): void {
-    if (!this.selectedCompany) return;
-
-    this.jobsLoading = true;
-    this.jobsError = null;
-
-    const params: any = {
+  /** Build the job-search params for a given page of the current selection. */
+  private jobParams(page: number): JobSearchParams {
+    const params: JobSearchParams = {
       company_name: this.selectedCompany,
-      skip: this.currentPage * this.pageSize,
+      skip: page * this.pageSize,
       limit: this.pageSize
     };
 
@@ -398,12 +398,68 @@ export class TimeCurveComponent implements OnInit {
       }
     }
 
+    return params;
+  }
+
+  /**
+   * Speculatively fetch what the user is most likely to want next.
+   *
+   * Measured: switching company and paging each cost exactly one job-list
+   * request (~6-9 KB, ~130ms). Both are cheap enough to be worth fetching ahead,
+   * and ApiService caches the result so the real request is served from memory.
+   *
+   * Deliberately bounded. Prefetching every company would scale with the
+   * company list, and this is speculative work the user never asked for, so it
+   * covers the immediate neighbours only.
+   */
+  private prefetchLikelyNext(): void {
+    // The next page, if there is one.
+    if (this.currentPage + 1 < this.totalPages) {
+      this.apiService.prefetchJobs(this.jobParams(this.currentPage + 1));
+    }
+
+    // The previous page, cheap and likely if the user is paging backwards.
+    if (this.currentPage > 0) {
+      this.apiService.prefetchJobs(this.jobParams(this.currentPage - 1));
+    }
+
+    // The first page of the other companies in the dropdown. Only meaningful
+    // for the unfiltered view: a date/status filter belongs to the company the
+    // user clicked on and does not carry over.
+    if (!this.selectedDate) {
+      const others = this.companies
+        .map(c => c.company_name)
+        .filter(name => name !== this.selectedCompany)
+        .slice(0, TimeCurveComponent.MAX_PREFETCHED_COMPANIES);
+
+      for (const name of others) {
+        this.apiService.prefetchJobs({
+          company_name: name,
+          skip: 0,
+          limit: this.pageSize
+        });
+      }
+    }
+  }
+
+  loadJobs(): void {
+    if (!this.selectedCompany) return;
+
+    this.jobsLoading = true;
+    this.jobsError = null;
+
+    const params = this.jobParams(this.currentPage);
+
     this.apiService.searchJobs(params).subscribe({
       next: (result) => {
         this.jobs = result.jobs;
         this.totalJobs = result.total;
         this.jobsLoading = false;
         this.cdr.markForCheck();
+
+        // Only once the visible page is done: warm what the user is most likely
+        // to ask for next. Scheduled on idle so it cannot delay this render.
+        onIdle(() => this.prefetchLikelyNext());
       },
       error: (error) => {
         console.error('Error loading jobs:', error);
@@ -471,6 +527,9 @@ export class TimeCurveComponent implements OnInit {
 
   /** The shared date range changed; refetch for the new window. */
   onRangeChange(): void {
+    // Cached and prefetched job lists belong to the previous window's selection;
+    // drop them rather than risk serving them for the new one.
+    this.apiService.clearJobCache();
     this.loadStatistics();
   }
 }

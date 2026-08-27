@@ -1,6 +1,7 @@
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
-import { Observable } from 'rxjs';
+import { Observable, of, throwError } from 'rxjs';
+import { catchError, shareReplay, tap } from 'rxjs/operators';
 import { SettingsService } from './settings.service';
 
 export interface DateStatistics {
@@ -119,8 +120,25 @@ export class ApiService {
     return this.http.get<FilterOptions>(url, { headers: this.getHeaders() });
   }
 
-  searchJobs(params: JobSearchParams): Observable<PaginatedJobSearchResult> {
-    const url = `${this.getApiUrl()}/api/jobs`;
+  /**
+   * Short-lived cache of job-search responses.
+   *
+   * This exists so speculative prefetching is worth doing: a prefetched page is
+   * only useful if the real request later finds it here instead of going to the
+   * network. Job data changes once a day when the scrapers run, so a couple of
+   * minutes is comfortably safe and still bounds how stale a view can get.
+   */
+  private jobCache = new Map<string, { at: number; result: PaginatedJobSearchResult }>();
+
+  /** Requests already on the wire, so a prefetch and a real request coalesce. */
+  private jobInFlight = new Map<string, Observable<PaginatedJobSearchResult>>();
+
+  private readonly JOB_CACHE_TTL_MS = 2 * 60 * 1000;
+
+  /** Keeps the cache from growing without bound during a long session. */
+  private readonly JOB_CACHE_MAX_ENTRIES = 80;
+
+  private buildJobParams(params: JobSearchParams): HttpParams {
     let httpParams = new HttpParams();
 
     if (params.company_name) {
@@ -160,10 +178,92 @@ export class ApiService {
       httpParams = httpParams.set('limit', params.limit.toString());
     }
 
-    return this.http.get<PaginatedJobSearchResult>(url, {
+    return httpParams;
+  }
+
+  private jobCacheKey(httpParams: HttpParams): string {
+    // HttpParams.toString() orders keys consistently for a given build order,
+    // but sort explicitly so two equivalent requests cannot miss each other.
+    return httpParams.keys().sort()
+      .map(k => `${k}=${httpParams.getAll(k)?.join(',')}`)
+      .join('&');
+  }
+
+  searchJobs(params: JobSearchParams): Observable<PaginatedJobSearchResult> {
+    const httpParams = this.buildJobParams(params);
+    const key = this.jobCacheKey(httpParams);
+
+    const cached = this.jobCache.get(key);
+    if (cached && Date.now() - cached.at < this.JOB_CACHE_TTL_MS) {
+      return of(cached.result);
+    }
+
+    const pending = this.jobInFlight.get(key);
+    if (pending) {
+      return pending;
+    }
+
+    const url = `${this.getApiUrl()}/api/jobs`;
+    const request$ = this.http.get<PaginatedJobSearchResult>(url, {
       headers: this.getHeaders(),
       params: httpParams
+    }).pipe(
+      tap(result => {
+        this.jobInFlight.delete(key);
+        this.storeJobResult(key, result);
+      }),
+      catchError(err => {
+        this.jobInFlight.delete(key);
+        return throwError(() => err);
+      }),
+      // Without this every subscriber would trigger its own HTTP request,
+      // defeating the coalescing above.
+      shareReplay({ bufferSize: 1, refCount: false })
+    );
+
+    this.jobInFlight.set(key, request$);
+    return request$;
+  }
+
+  /**
+   * Warm the cache for a request the user has not made yet.
+   *
+   * Fire-and-forget and deliberately quiet: a failed prefetch must never surface
+   * as an error, because nothing asked for this data. Skips work that is already
+   * cached or already in flight.
+   */
+  prefetchJobs(params: JobSearchParams): void {
+    const key = this.jobCacheKey(this.buildJobParams(params));
+
+    const cached = this.jobCache.get(key);
+    if (cached && Date.now() - cached.at < this.JOB_CACHE_TTL_MS) {
+      return;
+    }
+    if (this.jobInFlight.has(key)) {
+      return;
+    }
+
+    this.searchJobs(params).subscribe({
+      next: () => {},
+      error: () => {}
     });
+  }
+
+  /** Drop cached job results, e.g. when the reporting window changes. */
+  clearJobCache(): void {
+    this.jobCache.clear();
+    this.jobInFlight.clear();
+  }
+
+  private storeJobResult(key: string, result: PaginatedJobSearchResult): void {
+    if (this.jobCache.size >= this.JOB_CACHE_MAX_ENTRIES) {
+      // Map preserves insertion order, so the first key is the oldest.
+      const oldest = this.jobCache.keys().next().value;
+      if (oldest !== undefined) {
+        this.jobCache.delete(oldest);
+      }
+    }
+    this.jobCache.set(key, { at: Date.now(), result });
   }
 
   testConnection(): Observable<any> {
