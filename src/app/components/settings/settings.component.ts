@@ -69,7 +69,7 @@ export class SettingsComponent implements OnInit {
           message: 'Connection successful!'
         };
         this.testing = false;
-        this.cdr.detectChanges();
+        this.cdr.markForCheck();
       },
       error: (error) => {
         this.testResult = {
@@ -77,7 +77,7 @@ export class SettingsComponent implements OnInit {
           message: `Connection failed: ${error.message}`
         };
         this.testing = false;
-        this.cdr.detectChanges();
+        this.cdr.markForCheck();
       }
     });
   }

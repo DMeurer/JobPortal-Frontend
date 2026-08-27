@@ -43,6 +43,16 @@ export class HomeComponent implements OnInit {
   @ViewChild('totalChart') totalChart!: ChartComponent;
   @ViewChild('companiesChart') companiesChart!: ChartComponent;
 
+  /*
+   * NOTE: use cdr.markForCheck(), never cdr.detectChanges().
+   *
+   * This application is zoneless. detectChanges() runs change detection on this
+   * view directly and never goes through ApplicationRef.tick(), which is the
+   * only thing that executes afterRender hooks. ng-apexcharts creates the chart
+   * inside afterNextRender, so with detectChanges() chart creation was queued
+   * and then waited for some unrelated event to schedule a tick.
+   */
+
   private themeService = inject(ThemeService);
   private apiService = inject(ApiService);
   private dateRange = inject(DateRangeService);
@@ -70,7 +80,7 @@ export class HomeComponent implements OnInit {
       if (this.cachedCategories.length > 0) {
         this.createTotalChart(this.cachedCategories, this.cachedTotalSeries);
         this.createCompaniesChart(this.cachedCategories, this.cachedCompaniesSeries);
-        this.cdr.detectChanges();
+        this.cdr.markForCheck();
       }
     });
   }
@@ -88,7 +98,7 @@ export class HomeComponent implements OnInit {
         this.processStatistics(data);
         this.lastUpdated = new Date();
         this.loading = false;
-        this.cdr.detectChanges();
+        this.cdr.markForCheck();
       },
       error: (error) => {
         console.error('Error loading statistics:', error);
@@ -96,7 +106,7 @@ export class HomeComponent implements OnInit {
           ? 'Authentication required. Please set your API key in Settings.'
           : 'Failed to load statistics. Please check your API configuration.';
         this.loading = false;
-        this.cdr.detectChanges();
+        this.cdr.markForCheck();
       }
     });
   }
@@ -169,7 +179,7 @@ export class HomeComponent implements OnInit {
       console.error('Error processing statistics:', error);
       this.error = 'Failed to process statistics data';
       this.loading = false;
-      this.cdr.detectChanges();
+      this.cdr.markForCheck();
     }
   }
 

@@ -72,7 +72,7 @@ export class JobSearchComponent implements OnInit {
         }
 
         this.searchJobs();
-        this.cdr.detectChanges();
+        this.cdr.markForCheck();
       },
       error: (error) => {
         console.error('Error loading filter options:', error);
@@ -80,7 +80,7 @@ export class JobSearchComponent implements OnInit {
           ? 'Authentication required. Please set your API key in Settings.'
           : 'Failed to load filter options. Please check your API configuration.';
         this.filterOptionsLoading = false;
-        this.cdr.detectChanges();
+        this.cdr.markForCheck();
       }
     });
   }
@@ -288,13 +288,13 @@ export class JobSearchComponent implements OnInit {
         this.jobs = result.jobs;
         this.totalJobs = result.total;
         this.jobsLoading = false;
-        this.cdr.detectChanges();
+        this.cdr.markForCheck();
       },
       error: (error) => {
         console.error('Error searching jobs:', error);
         this.jobsError = 'Failed to search jobs';
         this.jobsLoading = false;
-        this.cdr.detectChanges();
+        this.cdr.markForCheck();
       }
     });
   }

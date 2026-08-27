@@ -35,6 +35,21 @@ export type JobFilterType = 'all' | 'new' | 'removed' | 'existing';
 export class TimeCurveComponent implements OnInit {
   @ViewChild('chart') chart!: ChartComponent;
 
+  /*
+   * NOTE: use cdr.markForCheck(), never cdr.detectChanges().
+   *
+   * This application is zoneless. detectChanges() runs change detection on this
+   * view directly and never goes through ApplicationRef.tick(), which is the
+   * only thing that executes afterRender hooks. ng-apexcharts creates the chart
+   * inside afterNextRender, so with detectChanges() the chart was queued and
+   * then sat there until something else happened to schedule a tick - in
+   * practice the job list HTTP response. That is why the chart appeared to
+   * freeze and then complete at the exact moment the job rows appeared.
+   *
+   * markForCheck() notifies the zoneless ChangeDetectionScheduler, which
+   * schedules a real tick, which runs the render hooks.
+   */
+
   private themeService = inject(ThemeService);
   private apiService = inject(ApiService);
   private dateRange = inject(DateRangeService);
@@ -70,7 +85,7 @@ export class TimeCurveComponent implements OnInit {
       const isDark = this.themeService.isDark();
       if (this.selectedCompany && this.sortedDates.length > 0) {
         this.buildChart();
-        this.cdr.detectChanges();
+        this.cdr.markForCheck();
       }
     });
   }
@@ -108,7 +123,7 @@ export class TimeCurveComponent implements OnInit {
         }
 
         this.loading = false;
-        this.cdr.detectChanges();
+        this.cdr.markForCheck();
       },
       error: (error) => {
         console.error('Error loading statistics:', error);
@@ -116,13 +131,22 @@ export class TimeCurveComponent implements OnInit {
           ? 'Authentication required. Please set your API key in Settings.'
           : 'Failed to load statistics. Please check your API configuration.';
         this.loading = false;
-        this.cdr.detectChanges();
+        this.cdr.markForCheck();
       }
     });
   }
 
   onCompanyChange(): void {
     this.updateChart();
+  }
+
+  /**
+   * Without trackBy, Angular destroys and recreates every row whenever `jobs` is
+   * reassigned - on each page change, filter change and company switch - which
+   * is a burst of DOM work next to a chart that is often still animating.
+   */
+  trackJobById(_index: number, job: JobSearchResult): number {
+    return job.id;
   }
 
   private getChartThemeOptions() {
@@ -161,7 +185,7 @@ export class TimeCurveComponent implements OnInit {
     this.currentPage = 0;
     this.loadJobs();
 
-    this.cdr.detectChanges();
+    this.cdr.markForCheck();
   }
 
   /**
@@ -336,7 +360,7 @@ export class TimeCurveComponent implements OnInit {
 
     this.currentPage = 0;
     this.loadJobs();
-    this.cdr.detectChanges();
+    this.cdr.markForCheck();
   }
 
   clearFilter(): void {
@@ -372,13 +396,13 @@ export class TimeCurveComponent implements OnInit {
         this.jobs = result.jobs;
         this.totalJobs = result.total;
         this.jobsLoading = false;
-        this.cdr.detectChanges();
+        this.cdr.markForCheck();
       },
       error: (error) => {
         console.error('Error loading jobs:', error);
         this.jobsError = 'Failed to load jobs';
         this.jobsLoading = false;
-        this.cdr.detectChanges();
+        this.cdr.markForCheck();
       }
     });
   }

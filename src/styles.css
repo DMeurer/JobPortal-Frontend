@@ -139,6 +139,20 @@
   box-sizing: border-box;
 }
 
+html {
+  /*
+   * Always reserve the scrollbar gutter.
+   *
+   * Without this, content that grows past the viewport makes a scrollbar appear
+   * and the page narrows by ~15px. ApexCharts renders at width 100% and listens
+   * for resize, so that narrowing triggers a full chart re-render - visible as a
+   * stutter if it lands mid-animation. On the Time Curve this fires reliably,
+   * because the job list loads a moment after the chart and pushes the page over
+   * the fold exactly while the chart is animating.
+   */
+  scrollbar-gutter: stable;
+}
+
 body {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
   background-color: var(--bg-primary);

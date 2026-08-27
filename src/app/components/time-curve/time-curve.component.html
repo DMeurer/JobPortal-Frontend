@@ -108,7 +108,7 @@
             </tr>
           </thead>
           <tbody>
-            <tr *ngFor="let job of jobs">
+            <tr *ngFor="let job of jobs; trackBy: trackJobById">
               <td>{{ job.title || 'N/A' }}</td>
               <td>{{ job.company_name }}</td>
               <td>{{ job.level || 'N/A' }}</td>
