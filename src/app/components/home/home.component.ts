@@ -83,7 +83,7 @@ export class HomeComponent implements OnInit {
     this.loading = true;
     this.error = null;
 
-    this.apiService.getJobStatistics(this.dateRange.from(), this.dateRange.to()).subscribe({
+    this.apiService.getJobStatistics(this.dateRange.from(), this.dateRange.apiTo()).subscribe({
       next: (data: JobStatistics) => {
         this.processStatistics(data);
         this.lastUpdated = new Date();

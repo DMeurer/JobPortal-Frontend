@@ -49,6 +49,21 @@ export class DateRangeService {
   /** Today, local. Used as the `max` on both inputs so no future date is selectable. */
   readonly maxDate = toIsoDate(new Date());
 
+  /**
+   * The `date_to` value to send to the API, or undefined to mean "up to the
+   * latest data".
+   *
+   * "Today" here is the BROWSER's today, but the server validates against its
+   * own clock and rejects future dates. A browser east of the server (CEST vs a
+   * UTC server, just after midnight) is a calendar day ahead, and would get a
+   * 400. Omitting the bound expresses the same intent without depending on the
+   * two clocks agreeing. An explicitly chosen earlier end date is still sent.
+   */
+  apiTo(): string | undefined {
+    const to = this.rangeSignal().to;
+    return to >= toIsoDate(new Date()) ? undefined : to;
+  }
+
   /** The default window, recomputed rather than stored so it stays relative to now. */
   defaultRange(): DateRange {
     const to = new Date();
