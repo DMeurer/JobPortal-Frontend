@@ -94,9 +94,24 @@ export class ApiService {
     return this.settingsService.getApiUrl();
   }
 
-  getJobStatistics(): Observable<JobStatistics> {
-    const url = `${this.getApiUrl()}/api/jobs?statistics=true`;
-    return this.http.get<JobStatistics>(url, { headers: this.getHeaders() });
+  /**
+   * Job statistics, optionally limited to a reporting window.
+   *
+   * Passing a window is strongly preferred: the backend bounds its scan to the
+   * window (plus one lead-in date), so a narrow range is cheaper to compute as
+   * well as smaller to transfer. newly_added/removed on the first reported date
+   * are still diffed against the scrape date before the window.
+   */
+  getJobStatistics(dateFrom?: string, dateTo?: string): Observable<JobStatistics> {
+    let params = new HttpParams().set('statistics', 'true');
+    if (dateFrom) {
+      params = params.set('date_from', dateFrom);
+    }
+    if (dateTo) {
+      params = params.set('date_to', dateTo);
+    }
+    const url = `${this.getApiUrl()}/api/jobs`;
+    return this.http.get<JobStatistics>(url, { headers: this.getHeaders(), params });
   }
 
   getFilterOptions(): Observable<FilterOptions> {

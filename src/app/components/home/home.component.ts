@@ -3,7 +3,19 @@ import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { NgApexchartsModule, ChartComponent, ApexAxisChartSeries, ApexChart, ApexXAxis, ApexYAxis, ApexTitleSubtitle, ApexStroke, ApexLegend, ApexTooltip, ApexMarkers, ApexTheme, ApexGrid } from 'ng-apexcharts';
 import { ApiService, JobStatistics } from '../../services/api.service';
+import { DateRangeService } from '../../services/date-range.service';
+import { DateRangePickerComponent } from '../shared/date-range-picker/date-range-picker.component';
 import { ThemeService } from '../../services/theme.service';
+import {
+  chartScale,
+  compareIsoDate,
+  formatShortDate,
+  perfAnimations,
+  perfMarkers,
+  perfStroke,
+  perfTooltipSharing,
+  perfXAxisLabels
+} from '../../utils/chart-perf';
 
 export type ChartOptions = {
   series: ApexAxisChartSeries;
@@ -23,7 +35,7 @@ export type ChartOptions = {
 @Component({
   selector: 'app-home',
   standalone: true,
-  imports: [CommonModule, RouterLink, NgApexchartsModule],
+  imports: [CommonModule, RouterLink, NgApexchartsModule, DateRangePickerComponent],
   templateUrl: './home.component.html',
   styleUrls: ['./home.component.css']
 })
@@ -33,6 +45,7 @@ export class HomeComponent implements OnInit {
 
   private themeService = inject(ThemeService);
   private apiService = inject(ApiService);
+  private dateRange = inject(DateRangeService);
   private cdr = inject(ChangeDetectorRef);
 
   loading = true;
@@ -70,7 +83,7 @@ export class HomeComponent implements OnInit {
     this.loading = true;
     this.error = null;
 
-    this.apiService.getJobStatistics().subscribe({
+    this.apiService.getJobStatistics(this.dateRange.from(), this.dateRange.to()).subscribe({
       next: (data: JobStatistics) => {
         this.processStatistics(data);
         this.lastUpdated = new Date();
@@ -92,27 +105,42 @@ export class HomeComponent implements OnInit {
     try {
       // Get all unique dates across all companies
       const allDates = new Set<string>();
-      data.companies.forEach(company => {
-        company.dates.forEach(stat => {
+      for (const company of data.companies) {
+        for (const stat of company.dates) {
           allDates.add(stat.date);
-        });
-      });
+        }
+      }
 
-      // Sort dates
-      const sortedDates = Array.from(allDates).sort((a, b) => {
-        return new Date(a).getTime() - new Date(b).getTime();
-      });
+      // ISO dates sort chronologically as plain strings, so this avoids
+      // allocating two Date objects for every comparison.
+      const sortedDates = Array.from(allDates).sort(compareIsoDate);
 
-      // Prepare data for individual companies chart
+      // Column index per date, so filling each company's row below is O(1) per point.
+      const dateIndex = new Map<string, number>();
+      for (let i = 0; i < sortedDates.length; i++) {
+        dateIndex.set(sortedDates[i], i);
+      }
+
+      // Build the per-company series and accumulate the overall total in the same
+      // pass. The previous version re-scanned every company's date array for every
+      // date with Array.find, i.e. O(companies x dates^2) string comparisons - a few
+      // million on a year of data, all of it blocking the main thread before the
+      // chart even received its data.
+      const totalData = new Array<number>(sortedDates.length).fill(0);
+
       const companiesSeries: ApexAxisChartSeries = data.companies.map(company => {
-        // Create a map for quick lookup
-        const dateMap = new Map<string, number>();
-        company.dates.forEach(stat => {
-          dateMap.set(stat.date, stat.open_positions);
-        });
+        const seriesData = new Array<number>(sortedDates.length).fill(0);
 
-        // Fill data for all dates (use 0 if date doesn't exist for this company)
-        const seriesData = sortedDates.map(date => dateMap.get(date) || 0);
+        for (const stat of company.dates) {
+          const i = dateIndex.get(stat.date);
+          if (i === undefined) {
+            continue;
+          }
+          // Accumulate the delta so that a repeated (company, date) row overwrites
+          // rather than double-counts, staying consistent with the series above.
+          totalData[i] += stat.open_positions - seriesData[i];
+          seriesData[i] = stat.open_positions;
+        }
 
         return {
           name: company.company_name,
@@ -120,27 +148,14 @@ export class HomeComponent implements OnInit {
         };
       });
 
-      // Prepare data for total sum chart
-      const totalData = sortedDates.map(date => {
-        let sum = 0;
-        data.companies.forEach(company => {
-          const stat = company.dates.find(d => d.date === date);
-          if (stat) {
-            sum += stat.open_positions;
-          }
-        });
-        return sum;
-      });
-
       const totalSeries: ApexAxisChartSeries = [{
         name: 'Total Open Positions',
         data: totalData
       }];
 
-      // Format dates for display
-      const formattedDates = sortedDates.map(date => {
-        return new Date(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-      });
+      // Format dates for display (memoised; toLocaleDateString rebuilds an
+      // Intl.DateTimeFormat on every call).
+      const formattedDates = sortedDates.map(formatShortDate);
 
       // Cache data for theme change re-render
       this.cachedCategories = formattedDates;
@@ -173,6 +188,8 @@ export class HomeComponent implements OnInit {
 
   createTotalChart(categories: string[], series: ApexAxisChartSeries): void {
     const theme = this.getChartThemeOptions();
+    const scale = chartScale(series.length, categories.length);
+    const xLabels = perfXAxisLabels(scale);
 
     this.totalChartOptions = {
       series: series,
@@ -181,6 +198,7 @@ export class HomeComponent implements OnInit {
         height: 400,
         background: theme.background,
         foreColor: theme.foreColor,
+        animations: perfAnimations(scale),
         zoom: {
           enabled: true,
           type: 'x',
@@ -205,10 +223,7 @@ export class HomeComponent implements OnInit {
         borderColor: theme.gridColor,
         strokeDashArray: 3
       },
-      stroke: {
-        curve: 'smooth',
-        width: 3
-      },
+      stroke: perfStroke(scale, 3),
       title: {
         text: 'Total Open Positions - All Companies',
         align: 'left',
@@ -220,6 +235,9 @@ export class HomeComponent implements OnInit {
       },
       xaxis: {
         categories: categories,
+        // Cap the label COUNT so widening the date range thins labels out
+        // instead of overlapping them.
+        tickAmount: xLabels.tickAmount,
         title: {
           text: 'Date',
           style: {
@@ -227,6 +245,8 @@ export class HomeComponent implements OnInit {
           }
         },
         labels: {
+          rotate: xLabels.rotate,
+          hideOverlappingLabels: xLabels.hideOverlappingLabels,
           style: {
             colors: theme.labelColor
           }
@@ -261,12 +281,7 @@ export class HomeComponent implements OnInit {
           }
         }
       },
-      markers: {
-        size: 4,
-        hover: {
-          size: 6
-        }
-      },
+      markers: perfMarkers(scale, 4, 6),
       colors: ['#008FFB'],
       legend: {
         show: true,
@@ -281,6 +296,10 @@ export class HomeComponent implements OnInit {
 
   createCompaniesChart(categories: string[], series: ApexAxisChartSeries): void {
     const theme = this.getChartThemeOptions();
+    // One series per company, so cost here is multiplicative: this is the chart
+    // that actually hurts.
+    const scale = chartScale(series.length, categories.length);
+    const xLabels = perfXAxisLabels(scale);
 
     this.companiesChartOptions = {
       series: series,
@@ -289,6 +308,7 @@ export class HomeComponent implements OnInit {
         height: 500,
         background: theme.background,
         foreColor: theme.foreColor,
+        animations: perfAnimations(scale),
         zoom: {
           enabled: true,
           type: 'x',
@@ -313,10 +333,7 @@ export class HomeComponent implements OnInit {
         borderColor: theme.gridColor,
         strokeDashArray: 3
       },
-      stroke: {
-        curve: 'smooth',
-        width: 2
-      },
+      stroke: perfStroke(scale, 2),
       title: {
         text: 'Open Positions by Company',
         align: 'left',
@@ -328,6 +345,9 @@ export class HomeComponent implements OnInit {
       },
       xaxis: {
         categories: categories,
+        // Cap the label COUNT so widening the date range thins labels out
+        // instead of overlapping them.
+        tickAmount: xLabels.tickAmount,
         title: {
           text: 'Date',
           style: {
@@ -335,6 +355,8 @@ export class HomeComponent implements OnInit {
           }
         },
         labels: {
+          rotate: xLabels.rotate,
+          hideOverlappingLabels: xLabels.hideOverlappingLabels,
           style: {
             colors: theme.labelColor
           }
@@ -362,8 +384,7 @@ export class HomeComponent implements OnInit {
       },
       tooltip: {
         enabled: true,
-        shared: true,
-        intersect: false,
+        ...perfTooltipSharing(scale),
         theme: theme.tooltipTheme,
         y: {
           formatter: (value: number) => {
@@ -371,12 +392,7 @@ export class HomeComponent implements OnInit {
           }
         }
       },
-      markers: {
-        size: 3,
-        hover: {
-          size: 5
-        }
-      },
+      markers: perfMarkers(scale, 3, 5),
       legend: {
         show: true,
         position: 'top',
@@ -392,6 +408,11 @@ export class HomeComponent implements OnInit {
   }
 
   refresh(): void {
+    this.loadStatistics();
+  }
+
+  /** The shared date range changed; refetch for the new window. */
+  onRangeChange(): void {
     this.loadStatistics();
   }
 }

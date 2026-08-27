@@ -1,6 +1,7 @@
 <div class="page-container">
   <div class="page-header">
     <h1>Dashboard</h1>
+    <app-date-range-picker (rangeChange)="onRangeChange()"></app-date-range-picker>
   </div>
 
   <div class="card">
@@ -28,6 +29,8 @@
           [tooltip]="totalChartOptions.tooltip!"
           [markers]="totalChartOptions.markers!"
           [colors]="totalChartOptions.colors!"
+          [theme]="totalChartOptions.theme!"
+          [grid]="totalChartOptions.grid!"
         ></apx-chart>
       </div>
 
@@ -44,6 +47,8 @@
           [tooltip]="companiesChartOptions.tooltip!"
           [markers]="companiesChartOptions.markers!"
           [colors]="companiesChartOptions.colors!"
+          [theme]="companiesChartOptions.theme!"
+          [grid]="companiesChartOptions.grid!"
         ></apx-chart>
       </div>
 

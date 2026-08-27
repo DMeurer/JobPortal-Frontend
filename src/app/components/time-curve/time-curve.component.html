@@ -1,6 +1,7 @@
 <div class="page-container">
   <div class="page-header">
     <h1>Time Curve</h1>
+    <app-date-range-picker (rangeChange)="onRangeChange()"></app-date-range-picker>
   </div>
 
   <div *ngIf="loading" class="loading">

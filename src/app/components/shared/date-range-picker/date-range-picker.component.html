@@ -1,0 +1,34 @@
+<div class="date-range-picker">
+  <div class="dr-field">
+    <label for="dr-from">From</label>
+    <input
+      id="dr-from"
+      type="date"
+      [value]="from()"
+      [max]="to() < maxDate ? to() : maxDate"
+      (change)="onFromChange($any($event.target).value)"
+    />
+  </div>
+
+  <div class="dr-field">
+    <label for="dr-to">To</label>
+    <input
+      id="dr-to"
+      type="date"
+      [value]="to()"
+      [min]="from()"
+      [max]="maxDate"
+      (change)="onToChange($any($event.target).value)"
+    />
+  </div>
+
+  <div class="dr-shortcuts">
+    <button
+      *ngFor="let s of shortcuts"
+      type="button"
+      class="dr-shortcut"
+      [class.active]="isActive(s.months)"
+      (click)="applyMonths(s.months)"
+    >{{ s.label }}</button>
+  </div>
+</div>

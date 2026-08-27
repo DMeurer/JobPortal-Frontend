@@ -179,6 +179,11 @@ body {
 /* Page header - consistent title styling */
 .page-header {
   margin-bottom: var(--header-margin-bottom);
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
 }
 
 .page-header h1 {

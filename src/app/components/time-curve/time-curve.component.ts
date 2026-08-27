@@ -4,6 +4,9 @@ import { FormsModule } from '@angular/forms';
 import { NgApexchartsModule, ChartComponent, ApexAxisChartSeries, ApexChart, ApexXAxis, ApexYAxis, ApexTitleSubtitle, ApexPlotOptions, ApexDataLabels, ApexLegend, ApexTooltip, ApexTheme, ApexGrid } from 'ng-apexcharts';
 import { ApiService, JobStatistics, CompanyStatistics, JobSearchResult, DateStatistics } from '../../services/api.service';
 import { ThemeService } from '../../services/theme.service';
+import { DateRangeService } from '../../services/date-range.service';
+import { DateRangePickerComponent } from '../shared/date-range-picker/date-range-picker.component';
+import { chartScale, compareIsoDate, formatShortDate, perfAnimations, perfXAxisLabels } from '../../utils/chart-perf';
 
 export type ChartOptions = {
   series: ApexAxisChartSeries;
@@ -25,7 +28,7 @@ export type JobFilterType = 'all' | 'new' | 'removed' | 'existing';
 @Component({
   selector: 'app-time-curve',
   standalone: true,
-  imports: [CommonModule, FormsModule, NgApexchartsModule],
+  imports: [CommonModule, FormsModule, NgApexchartsModule, DateRangePickerComponent],
   templateUrl: './time-curve.component.html',
   styleUrls: ['./time-curve.component.css']
 })
@@ -34,6 +37,7 @@ export class TimeCurveComponent implements OnInit {
 
   private themeService = inject(ThemeService);
   private apiService = inject(ApiService);
+  private dateRange = inject(DateRangeService);
   private cdr = inject(ChangeDetectorRef);
 
   loading = true;
@@ -59,11 +63,14 @@ export class TimeCurveComponent implements OnInit {
   sortedDates: DateStatistics[] = [];
 
   constructor() {
-    // React to theme changes
+    // React to theme changes. This only rebuilds the chart options - it must not
+    // touch filter state or fetch anything, otherwise toggling dark mode would
+    // clear the user's selected date and fire an extra request.
     effect(() => {
       const isDark = this.themeService.isDark();
       if (this.selectedCompany && this.sortedDates.length > 0) {
-        this.updateChart();
+        this.buildChart();
+        this.cdr.detectChanges();
       }
     });
   }
@@ -76,14 +83,28 @@ export class TimeCurveComponent implements OnInit {
     this.loading = true;
     this.error = null;
 
-    this.apiService.getJobStatistics().subscribe({
+    this.apiService.getJobStatistics(this.dateRange.from(), this.dateRange.to()).subscribe({
       next: (data: JobStatistics) => {
         this.companies = data.companies;
 
         if (this.companies.length > 0) {
-          const randomIndex = Math.floor(Math.random() * this.companies.length);
-          this.selectedCompany = this.companies[randomIndex].company_name;
+          // Keep the current company if it survives into the new window;
+          // only pick at random on a genuine first load, otherwise changing
+          // the date range would jump the user to a different company.
+          const stillPresent = this.companies.some(
+            c => c.company_name === this.selectedCompany
+          );
+          if (!stillPresent) {
+            const randomIndex = Math.floor(Math.random() * this.companies.length);
+            this.selectedCompany = this.companies[randomIndex].company_name;
+          }
           this.updateChart();
+        } else {
+          this.selectedCompany = '';
+          this.chartOptions = null;
+          this.sortedDates = [];
+          this.jobs = [];
+          this.totalJobs = 0;
         }
 
         this.loading = false;
@@ -117,6 +138,10 @@ export class TimeCurveComponent implements OnInit {
     };
   }
 
+  /**
+   * Switch to the currently selected company: recompute its date series, rebuild
+   * the chart, reset any drill-down filter and reload the job list.
+   */
   updateChart(): void {
     const company = this.companies.find(c => c.company_name === this.selectedCompany);
 
@@ -124,14 +149,26 @@ export class TimeCurveComponent implements OnInit {
       return;
     }
 
-    this.sortedDates = [...company.dates].sort((a, b) => {
-      return new Date(a.date).getTime() - new Date(b.date).getTime();
-    });
+    // The API returns dates newest-first; render oldest-first. These are ISO
+    // strings, so compare them directly instead of allocating Dates per comparison.
+    this.sortedDates = [...company.dates].sort((a, b) => compareIsoDate(a.date, b.date));
 
-    const categories = this.sortedDates.map(stat => {
-      return new Date(stat.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-    });
+    this.buildChart();
 
+    // Reset filters and load all jobs for this company
+    this.selectedDate = null;
+    this.selectedFilterType = 'all';
+    this.currentPage = 0;
+    this.loadJobs();
+
+    this.cdr.detectChanges();
+  }
+
+  /**
+   * Rebuild the chart options from `sortedDates`. Pure with respect to filter
+   * state and the network.
+   */
+  private buildChart(): void {
     const existingJobsData = this.sortedDates.map(stat => {
       return stat.open_positions - stat.newly_added;
     });
@@ -140,8 +177,13 @@ export class TimeCurveComponent implements OnInit {
 
     const removedJobsData = this.sortedDates.map(stat => -stat.removed);
 
+    // Memoised formatter; toLocaleDateString rebuilds an Intl.DateTimeFormat per call.
+    const categories = this.sortedDates.map(stat => formatShortDate(stat.date));
+
     const self = this;
     const theme = this.getChartThemeOptions();
+    const points = chartScale(3, this.sortedDates.length);
+    const xLabels = perfXAxisLabels(points);
 
     this.chartOptions = {
       series: [
@@ -164,6 +206,7 @@ export class TimeCurveComponent implements OnInit {
         stacked: true,
         background: theme.background,
         foreColor: theme.foreColor,
+        animations: perfAnimations(points),
         toolbar: {
           show: true,
           tools: {
@@ -201,6 +244,9 @@ export class TimeCurveComponent implements OnInit {
       },
       xaxis: {
         categories: categories,
+        // Cap the label COUNT so widening the date range thins labels out
+        // instead of overlapping them.
+        tickAmount: xLabels.tickAmount,
         title: {
           text: 'Date',
           style: {
@@ -208,6 +254,8 @@ export class TimeCurveComponent implements OnInit {
           }
         },
         labels: {
+          rotate: xLabels.rotate,
+          hideOverlappingLabels: xLabels.hideOverlappingLabels,
           style: {
             colors: theme.labelColor
           }
@@ -262,14 +310,6 @@ export class TimeCurveComponent implements OnInit {
       },
       colors: ['#F44336', '#2196F3', '#4CAF50']
     };
-
-    // Reset filters and load all jobs for this company
-    this.selectedDate = null;
-    this.selectedFilterType = 'all';
-    this.currentPage = 0;
-    this.loadJobs();
-
-    this.cdr.detectChanges();
   }
 
   onChartClick(seriesIndex: number, dataPointIndex: number): void {
@@ -395,6 +435,11 @@ export class TimeCurveComponent implements OnInit {
   }
 
   refresh(): void {
+    this.loadStatistics();
+  }
+
+  /** The shared date range changed; refetch for the new window. */
+  onRangeChange(): void {
     this.loadStatistics();
   }
 }

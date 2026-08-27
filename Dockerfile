@@ -33,5 +33,8 @@ RUN chmod +x /docker-entrypoint.sh
 # Expose port 80
 EXPOSE 80
 
+# Fix Permission
+RUN ["chmod", "+x", "/docker-entrypoint.sh"]
+
 # Use entrypoint script to generate config and start nginx
 ENTRYPOINT ["/docker-entrypoint.sh"]
