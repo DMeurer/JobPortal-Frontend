@@ -42,6 +42,47 @@
 
 .chart-container {
   margin-bottom: 30px;
+  /* Anchors the updating overlay. */
+  position: relative;
+}
+
+/*
+ * Covers the chart while it is being redrawn, so the user sees "working" rather
+ * than the previous company's bars sitting there looking current.
+ *
+ * Only `transform` is animated (see .spinner-small), which the compositor
+ * handles independently of the main thread - so this keeps moving during the
+ * ~200ms the redraw blocks for.
+ */
+.chart-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  /* The chart is not interactive while stale. */
+  cursor: progress;
+}
+
+/*
+ * The translucency lives on a backdrop rather than on .chart-overlay itself,
+ * because opacity on the container would fade the spinner and label along with
+ * it.
+ */
+.chart-overlay::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--bg-card);
+  opacity: 0.85;
+}
+
+.chart-overlay > * {
+  position: relative;
 }
 
 .legend-info {

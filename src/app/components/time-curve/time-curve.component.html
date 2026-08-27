@@ -31,6 +31,10 @@
     </div>
 
     <div class="chart-container" *ngIf="chartOptions">
+      <div class="chart-overlay" *ngIf="chartUpdating" aria-live="polite">
+        <div class="spinner-small"></div>
+        <span>Updating chart...</span>
+      </div>
       <apx-chart
         #chart
         [series]="chartOptions.series!"

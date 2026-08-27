@@ -7,7 +7,7 @@ import { ThemeService } from '../../services/theme.service';
 import { DateRangeService } from '../../services/date-range.service';
 import { DateRangePickerComponent } from '../shared/date-range-picker/date-range-picker.component';
 import { chartScale, compareIsoDate, formatShortDate, perfAnimations, perfXAxisLabels } from '../../utils/chart-perf';
-import { onIdle, onIdleSequence } from '../../utils/on-idle';
+import { afterNextPaint, onIdle, onIdleSequence } from '../../utils/on-idle';
 
 export type ChartOptions = {
   series: ApexAxisChartSeries;
@@ -66,6 +66,9 @@ export class TimeCurveComponent implements OnInit {
   selectedCompany: string = '';
 
   chartOptions: Partial<ChartOptions> | null = null;
+
+  /** True while the chart is being redrawn, so the overlay can cover the stale chart. */
+  chartUpdating = false;
 
   /**
    * Identifies the axis + theme the current chartOptions were built for. While
@@ -155,7 +158,26 @@ export class TimeCurveComponent implements OnInit {
   }
 
   onCompanyChange(): void {
-    this.updateChart();
+    // Rebuilding the chart blocks the main thread for a couple of hundred
+    // milliseconds. Show the overlay first and let the browser paint it before
+    // starting that work, otherwise the spinner only appears once the work is
+    // already done - which is to say, never.
+    //
+    // The spinner animates `transform`, which the compositor drives, so it keeps
+    // turning while the main thread is busy.
+    this.chartUpdating = true;
+    this.cdr.markForCheck();
+
+    afterNextPaint(() => {
+      this.updateChart();
+
+      // Clear on the following paint so the overlay is not removed in the same
+      // frame that draws the updated chart.
+      afterNextPaint(() => {
+        this.chartUpdating = false;
+        this.cdr.markForCheck();
+      });
+    });
   }
 
   /**

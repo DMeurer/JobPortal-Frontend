@@ -26,6 +26,23 @@ export function onIdle(work: () => void, timeoutMs = 2000): void {
 }
 
 /**
+ * Run work only after the browser has actually painted.
+ *
+ * Setting a "busy" flag and then doing the blocking work in the same task is
+ * useless: the browser never gets a chance to paint the spinner before the
+ * thread is occupied, so nothing appears until the work is already finished.
+ * Two frames are needed - the first lets change detection render the flag, the
+ * second runs once that render has been painted.
+ */
+export function afterNextPaint(work: () => void): void {
+  if (typeof requestAnimationFrame !== 'function') {
+    setTimeout(work, 32);
+    return;
+  }
+  requestAnimationFrame(() => requestAnimationFrame(work));
+}
+
+/**
  * Run a batch of speculative tasks one at a time, spaced apart, each waiting for
  * an idle moment.
  *
