@@ -73,7 +73,9 @@ export class DateRangeService {
   }
 
   private getInitialRange(): DateRange {
-    if (typeof window !== 'undefined') {
+    // typeof window is not enough: jsdom provides a window but no localStorage,
+    // and browsers throw on access when cookies are blocked.
+    if (typeof localStorage !== 'undefined') {
       try {
         const stored = JSON.parse(localStorage.getItem(this.STORAGE_KEY) ?? 'null');
         if (stored && isValidIsoDate(stored.from) && isValidIsoDate(stored.to)) {

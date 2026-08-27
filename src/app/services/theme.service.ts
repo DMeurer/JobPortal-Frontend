@@ -20,10 +20,11 @@ export class ThemeService {
     this.applyTheme(this.themeSignal());
 
     // Listen for system preference changes
-    if (typeof window !== 'undefined') {
-      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
+    const media = this.colorSchemeQuery();
+    if (media) {
+      media.addEventListener('change', (e) => {
         // Only auto-switch if user hasn't set a preference
-        if (!localStorage.getItem(this.STORAGE_KEY)) {
+        if (!this.readStored()) {
           const newTheme = e.matches ? 'dark' : 'light';
           this.themeSignal.set(newTheme);
           this.applyTheme(newTheme);
@@ -32,21 +33,47 @@ export class ThemeService {
     }
   }
 
-  private getInitialTheme(): Theme {
-    // Check localStorage first
-    if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem(this.STORAGE_KEY) as Theme | null;
-      if (stored === 'light' || stored === 'dark') {
-        return stored;
-      }
+  /**
+   * The dark-mode media query, or null where matchMedia is unavailable.
+   *
+   * jsdom implements window but not matchMedia, and it is absent under SSR too,
+   * so `typeof window !== 'undefined'` is not a sufficient guard on its own.
+   */
+  private colorSchemeQuery(): MediaQueryList | null {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return null;
+    }
+    return window.matchMedia('(prefers-color-scheme: dark)');
+  }
 
-      // Fall back to browser preference
-      if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
-        return 'dark';
-      }
+  /**
+   * Read the stored preference, tolerating environments without localStorage.
+   *
+   * `typeof window !== 'undefined'` does not imply localStorage exists: jsdom
+   * provides a window but no localStorage, and browsers throw on access when
+   * cookies are blocked. setTheme/clearPreference already guarded this; the read
+   * paths did not, which threw "Cannot read properties of undefined (reading
+   * 'getItem')" and broke every test that instantiated this service.
+   */
+  private readStored(): string | null {
+    if (typeof localStorage === 'undefined') {
+      return null;
+    }
+    try {
+      return localStorage.getItem(this.STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  private getInitialTheme(): Theme {
+    const stored = this.readStored();
+    if (stored === 'light' || stored === 'dark') {
+      return stored;
     }
 
-    return 'light';
+    // Fall back to browser preference
+    return this.getSystemPreference();
   }
 
   private applyTheme(theme: Theme): void {
@@ -80,9 +107,6 @@ export class ThemeService {
   }
 
   private getSystemPreference(): Theme {
-    if (typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-      return 'dark';
-    }
-    return 'light';
+    return this.colorSchemeQuery()?.matches ? 'dark' : 'light';
   }
 }
