@@ -1,7 +1,8 @@
 # Multi-stage build for Angular Frontend
 
 # Stage 1: Build the Angular application
-FROM node:20-alpine AS builder
+# Pinned to a release patched for Node2Shell (CVE-2026-111497); Node 20 is EOL and unpatched
+FROM node:24.22.1-alpine AS builder
 
 WORKDIR /app
 
